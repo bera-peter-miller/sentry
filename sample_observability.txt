@@ -1,0 +1,1 @@
+func (s *Service) GetBrands(ctx context.Context, req *brandscape.GetBrandsRequest) (res *brandscape.GetBrandsResponse, err error) {

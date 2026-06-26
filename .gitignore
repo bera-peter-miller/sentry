@@ -1,0 +1,10 @@
+.env
+.DS_Store
+
+# Compiled probe binaries (built with `go build -o <name> ./cmd/<name>`)
+/vortex
+/blame-probe
+/confluence-probe
+/jira-probe
+/scip-probe
+/datadog-probe

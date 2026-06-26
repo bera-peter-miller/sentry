@@ -1,0 +1,12 @@
+# Sample alias file for blame-probe --aliases
+# Format: <git-author-email> = <canonical-email>
+# Lines starting with # are comments. Blank lines ignored.
+#
+# Use this to collapse the same human's multiple git identities into one
+# blame row. Common reasons people end up with multiple emails:
+#   - GitHub "noreply" emails for web-edits/PR merges
+#   - Personal vs. work email on different machines
+#   - Bots/service accounts (e.g. dependabot) you want to keep separate
+
+# Rocket: Richard Morales-Thompson has two emails — web/github vs. work.
+77686597+bera-richard-morales-thompson@users.noreply.github.com = rmoralesthompson@bera.ai
