@@ -1,6 +1,6 @@
 # Testing unit is a session, not a request
 
-Vortex tests **sessions** — multi-operation sequences with shared state — rather than individual requests. Analysis of 100 recent resolved bugs across SWO and BOOM showed that the dominant regression classes (audience lifecycle, allocation math over multiple ops, "archived leaking into search") only manifest across a state-mutating sequence and would be silently missed by per-request replay.
+Sentry tests **sessions** — multi-operation sequences with shared state — rather than individual requests. Analysis of 100 recent resolved bugs across SWO and BOOM showed that the dominant regression classes (audience lifecycle, allocation math over multiple ops, "archived leaking into search") only manifest across a state-mutating sequence and would be silently missed by per-request replay.
 
 ## Consequences
 

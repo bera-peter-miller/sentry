@@ -1,12 +1,12 @@
 # Runtime interacts with the target only through its public interface
 
-At runtime, Vortex talks to the target system exclusively through its **public interface**: deployed HTTP / GraphQL / twirp endpoints, and the web UI via Playwright. Vortex does **not** read source code, run indexers (SCIP or otherwise), or depend on internal telemetry beyond what the public interface exposes (introspection, `/version`, deploy webhooks).
+At runtime, Sentry talks to the target system exclusively through its **public interface**: deployed HTTP / GraphQL / twirp endpoints, and the web UI via Playwright. Sentry does **not** read source code, run indexers (SCIP or otherwise), or depend on internal telemetry beyond what the public interface exposes (introspection, `/version`, deploy webhooks).
 
 ## Why
 
-- **Portability**: any team can adopt Vortex without granting repo access.
+- **Portability**: any team can adopt Sentry without granting repo access.
 - **Security posture**: source access is a substantial ask, especially for enterprises. Keeping runtime bounded to public interface is the minimum imposition.
-- **Consistency**: we test what users see. If a change didn't touch the public interface, Vortex has nothing to say about it.
+- **Consistency**: we test what users see. If a change didn't touch the public interface, Sentry has nothing to say about it.
 
 ## Scope exception (inference time only)
 

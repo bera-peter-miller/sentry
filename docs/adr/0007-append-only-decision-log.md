@@ -4,7 +4,7 @@ Every state change to invariants, findings, triage decisions, and router config 
 
 ## Why
 
-The feedback loops that make Vortex self-improving (dismissal → demotion, tier promotion, refinement, retirement) are only trustworthy if they're auditable. Without a log, self-reinforcing wrong behavior (habitual dismissals silently demoting correct invariants) is invisible; the tool would decay in ways nobody could diagnose. With the log, the pattern "this invariant was dismissed 5 times and then caught a real bug in month 12" is directly observable — and can flag the historical dismissals as suspect.
+The feedback loops that make Sentry self-improving (dismissal → demotion, tier promotion, refinement, retirement) are only trustworthy if they're auditable. Without a log, self-reinforcing wrong behavior (habitual dismissals silently demoting correct invariants) is invisible; the tool would decay in ways nobody could diagnose. With the log, the pattern "this invariant was dismissed 5 times and then caught a real bug in month 12" is directly observable — and can flag the historical dismissals as suspect.
 
 ## Consequences
 

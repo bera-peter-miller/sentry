@@ -1,6 +1,6 @@
 # Every session is synthesized; harvested traffic informs authoring, it is never replayed as-is
 
-The original v2 design (ADR-0001, "testing unit is a session") assumed two kinds of session: harvested (a real Datadog trace-cluster, replayed as-is) and synthesized (agent-authored). Folding in the launchpad/rocket harness (ADR-0009) surfaced that this split doesn't hold: every session Vortex runs is executed as an agent-authored Playwright script, whether or not real traffic informed it — there's no path where a raw trace gets fed straight into the target un-authored.
+The original v2 design (ADR-0001, "testing unit is a session") assumed two kinds of session: harvested (a real Datadog trace-cluster, replayed as-is) and synthesized (agent-authored). Folding in the launchpad/rocket harness (ADR-0009) surfaced that this split doesn't hold: every session Sentry runs is executed as an agent-authored Playwright script, whether or not real traffic informed it — there's no path where a raw trace gets fed straight into the target un-authored.
 
 We're collapsing to a single [[session]] concept: always a Playwright script, always produced by [[session synthesis]]. Real Datadog traffic doesn't disappear — it becomes one of three [[synthesis source]]s (alongside a data catalog crawl and a public-interface crawl) that a session-authoring agent draws on, rather than something executed directly.
 

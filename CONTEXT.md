@@ -1,10 +1,10 @@
-# Vortex — Domain Glossary
+# Sentry — Domain Glossary
 
-Working vocabulary for the Vortex project. Terms here should be used consistently across code, docs, and conversations. This file is a glossary, not a spec — no implementation details.
+Working vocabulary for the Sentry project. Terms here should be used consistently across code, docs, and conversations. This file is a glossary, not a spec — no implementation details.
 
-## Vortex
+## Sentry
 
-An **agentic regression-testing platform**. Given a target system, Vortex synthesizes realistic [[session]]s — Playwright scripts an agent authors from observed traffic, the target's data catalog, and a crawl of its [[public interface]] — and runs them against the system to find [[regression]]s that traditional per-endpoint tests miss.
+An **agentic regression-testing platform**. Given a target system, Sentry synthesizes realistic [[session]]s — Playwright scripts an agent authors from observed traffic, the target's data catalog, and a crawl of its [[public interface]] — and runs them against the system to find [[regression]]s that traditional per-endpoint tests miss.
 
 The *primary* deliverable is regression finding. Mapping (topology, data catalog) is instrumental — it exists to enable realistic [[session synthesis]]. Not a documentation tool, not an API-catalog product.
 
@@ -12,7 +12,7 @@ The *primary* deliverable is regression finding. Mapping (topology, data catalog
 
 The deployed-facing surface of a system: web UI (crawled via Playwright), and externally-callable APIs (HTTP, GraphQL, twirp). Not internal function boundaries or private packages.
 
-**Principle**: at *runtime*, Vortex interacts with the [[target environment]] *only* through the public interface. It does not read source code, run indexers, or depend on internal telemetry beyond what the public interface exposes (introspection, `/version`, etc.). Rationale: portability across orgs, minimum security ask, and consistency — we test what users see.
+**Principle**: at *runtime*, Sentry interacts with the [[target environment]] *only* through the public interface. It does not read source code, run indexers, or depend on internal telemetry beyond what the public interface exposes (introspection, `/version`, etc.). Rationale: portability across orgs, minimum security ask, and consistency — we test what users see.
 
 Source-code access, if any, is confined to an *inference-time* onboarding step (proposing invariants from code) and is opt-in per target. Never a runtime dependency.
 
@@ -26,13 +26,13 @@ A machine-readable map of a target system's [[public interface]]: entry points, 
 
 ## Session (a.k.a. Workflow, Scenario)
 
-The unit of testing. A **sequence** of operations against the [[target system]] with an intent (e.g. "audience lifecycle: create → search → archive → search-again"), authored as a Playwright script. Vortex tests sessions, not isolated requests, because the bug data shows that most defects only manifest across an operation sequence.
+The unit of testing. A **sequence** of operations against the [[target system]] with an intent (e.g. "audience lifecycle: create → search → archive → search-again"), authored as a Playwright script. Sentry tests sessions, not isolated requests, because the bug data shows that most defects only manifest across an operation sequence.
 
 Every session is produced by [[session synthesis]] — there is no "replay the raw trace as-is" path. An agent authors the session's script from one or more [[synthesis source]]s, run under a specific [[user persona]].
 
 ## Regression
 
-A change in behavior that a user would consider a defect. Based on bug-data analysis (100 most-recent resolved bugs across SWO/BOOM), Vortex targets three classes:
+A change in behavior that a user would consider a defect. Based on bug-data analysis (100 most-recent resolved bugs across SWO/BOOM), Sentry targets three classes:
 
 - **Behavioral / logic regressions** — response is well-formed but semantically wrong. E.g. `SearchAudiences` returning archived audiences (SWO-3811). Existing tests miss these because assertions can't anticipate novel inputs.
 - **UX regressions** — a UI workflow silently breaks (dialog stuck, modal state wrong, "No Data" hang). E.g. SWO-3651. Common in the Launchpad frontend.
@@ -46,13 +46,13 @@ The cached set of real traffic records extracted from Datadog traces (trace-clus
 1. Ground truth for the [[validation gate]] — candidate invariants are checked against the corpus's recorded requests/responses, not run against a live target.
 2. The **observed traffic** [[synthesis source]] — raw material an agent draws on to author realistic sessions.
 
-**In v1, Vortex runs no LLM at runtime** — the agentic behavior lives entirely at *inference* time (proposing invariants, and authoring sessions via [[session synthesis]]). The only thing Vortex ever executes against a live [[target environment]] is an authored session (a Playwright script) — runtime is deterministic run + check.
+**In v1, Sentry runs no LLM at runtime** — the agentic behavior lives entirely at *inference* time (proposing invariants, and authoring sessions via [[session synthesis]]). The only thing Sentry ever executes against a live [[target environment]] is an authored session (a Playwright script) — runtime is deterministic run + check.
 
 ## Session synthesis
 
 The **only** way a [[session]] comes to exist. An agent authors a session's Playwright script from one or more [[synthesis source]]s plus a [[user persona]] plus a goal — either a known critical path re-run under a new persona, or a new sibling path the agent proposes off an existing one.
 
-**No LLM at execution time**: synthesis happens once, at inference time (the agent writes the script); running that script afterward — possibly many times, across personas, during [[hardening lifecycle]] — is deterministic, LLM-free execution. See [[Vortex]].
+**No LLM at execution time**: synthesis happens once, at inference time (the agent writes the script); running that script afterward — possibly many times, across personas, during [[hardening lifecycle]] — is deterministic, LLM-free execution. See [[Sentry]].
 
 ## Synthesis source
 
@@ -68,7 +68,7 @@ A crawled snapshot of a target system's database schema and underlying data. One
 
 ## Oracle
 
-The pass/fail rule that decides whether a [[session]] run revealed a [[regression]]. The oracle checks two things against the session's operations and responses: the always-on [[baseline check]], and the set of adopted [[invariant]]s. *(Invariant design in progress — see [[invariant]].)*
+The pass/fail rule that decides whether a [[session]] run revealed a [[regression]]. The oracle checks two things against the session's operations and responses: the always-on [[baseline check]], and the set of adopted [[invariant]]s.
 
 ## Baseline check
 
@@ -76,7 +76,7 @@ An always-on check for hard failures — Playwright assertion failure, frontend 
 
 ## Invariant
 
-A predicate that must hold over a [[session]]'s operations and responses, represented as a structured JSON document in the Vortex **[[invariant DSL]]**. Vortex v1 restricts invariants to a small closed set of **shapes**:
+A predicate that must hold over a [[session]]'s operations and responses, represented as a structured JSON document in the Sentry **[[invariant DSL]]**. Sentry v1 restricts invariants to a small closed set of **shapes**:
 
 - **Filter** — "`SearchAudiences` never returns entries where `archived == true`" (SWO-3811)
 - **Sequence** — "after `Archive(X)`, subsequent `Get(X)` returns `archived == true`; list-ops exclude X"
@@ -104,7 +104,7 @@ This is a pattern, not a one-off rule: the same *don't trust it until it proves 
 
 ## Hardening lifecycle
 
-The [[validation gate]] pattern applied to a newly-[[session synthesis|authored]] [[session]] rather than to a candidate invariant: a new session starts in **draft** and must pass 5 consecutive clean runs across ≥2 distinct [[user persona]]s before it graduates to **trusted**. Requiring 2+ personas specifically catches a session that's stable for one entitlement/dataset shape but flaky under another — the class of bug Vortex exists to find, not an artifact of a bad script.
+The [[validation gate]] pattern applied to a newly-[[session synthesis|authored]] [[session]] rather than to a candidate invariant: a new session starts in **draft** and must pass 5 consecutive clean runs across ≥2 distinct [[user persona]]s before it graduates to **trusted**. Requiring 2+ personas specifically catches a session that's stable for one entitlement/dataset shape but flaky under another — the class of bug Sentry exists to find, not an artifact of a bad script.
 
 Only a **trusted** session's failures become [[finding]]s that reach the [[finding router]]. A **draft** session's failures go to [[quarantine]] instead — the equivalent of an invariant's mixed validation-gate outcome going to the [[triage queue]] rather than auto-adopting.
 
@@ -136,11 +136,11 @@ The human-review surface for anything staged rather than auto-acted on. Rendered
 - A candidate **invariant** with a mixed [[validation gate]] outcome — "this invariant fails on 10/500 sessions: pre-existing bug, or wrong rule?" Human classifies.
 - A grouped, drafted-ticket [[finding]] awaiting file/reject — see [[finding router]]'s ticket-drafting action.
 
-Both are the same shape of item: something the system refuses to auto-resolve because the evidence is ambiguous (mixed invariant outcome) or the action is consequential (filing a ticket). A Vortex *deliverable*, not just plumbing.
+Both are the same shape of item: something the system refuses to auto-resolve because the evidence is ambiguous (mixed invariant outcome) or the action is consequential (filing a ticket). A Sentry *deliverable*, not just plumbing.
 
 ## Finding
 
-An emitted regression signal: one adopted [[invariant]] (or a [[baseline check]]) violated during one [[session]] run. Every finding **must** be fully classified — Vortex refuses to emit an unclassified finding. Required classification fields:
+An emitted regression signal: one adopted [[invariant]] (or a [[baseline check]]) violated during one [[session]] run. Every finding **must** be fully classified — Sentry refuses to emit an unclassified finding. Required classification fields:
 
 - **Shape** — filter / sequence / numerical / contract / consistency / baseline (from the invariant's DSL kind, or `baseline` for a [[baseline check]])
 - **Confidence tier** — structural / schema / observed / code-derived / bug-derived (from the invariant's adoption path)
@@ -152,7 +152,7 @@ There is no separate "candidate issue" concept: a finding is exactly this, gated
 
 ## Finding router
 
-The operator-configurable routing table that maps `(shape, tier, service)` — plus optional custom predicates — to one or more actions (dashboard entry, Slack notify, GitHub issue, email, **draft ticket**). Lives in the Vortex dashboard, not in code. Ships with sensible defaults:
+The operator-configurable routing table that maps `(shape, tier, service)` — plus optional custom predicates — to one or more actions (dashboard entry, Slack notify, GitHub issue, email, **draft ticket**). Lives in the Sentry dashboard, not in code. Ships with sensible defaults:
 
 - `schema` violation, any service → GitHub issue
 - `observed` violation, any service → GitHub issue + Slack
@@ -160,7 +160,7 @@ The operator-configurable routing table that maps `(shape, tier, service)` — p
 - `bug-derived` violation → dashboard entry + weekly digest
 - **draft ticket** — drafted via a human-safe, write-disabled prepare-mode agent, then staged in the [[triage queue]] for a human to approve or reject. Not a default for any particular tier/shape out of the box — an operator opts a service into it (e.g. rocket/launchpad's operator, given its volume of agent-invented sessions, routes most tiers here instead of straight to GitHub/Slack).
 
-but operators can rewrite per service (e.g. `service:metrics → Slack #metrics-team`, `service:launchpad-ui → dashboard-only`). New Vortex deployments start in **shadow mode** (all rules force `dashboard-only`) until the operator opts in to auto-actions.
+but operators can rewrite per service (e.g. `service:metrics → Slack #metrics-team`, `service:launchpad-ui → dashboard-only`). New Sentry deployments start in **shadow mode** (all rules force `dashboard-only`) until the operator opts in to auto-actions.
 
 **Explicit non-routing-goal in v1**: no rule can produce a *merge-blocking* action. Blocking is deferred to v2 and must be opt-in per invariant, not blanket. Ticket drafting is never a fully-autonomous file either — the drafting agent has no ticket-creation tool at all; only the final approved write needs a human, but that gate is non-negotiable.
 
@@ -174,7 +174,7 @@ Every invariant may carry an optional **`when` guard** — a predicate over the 
 
 ## Refinement
 
-The alternative to retirement for a partially-validated candidate invariant. When the [[triage queue]] shows a mixed outcome, an operator can classify the violating sessions ("these 10 are all admin users") and Vortex asks the LLM to propose a refined invariant with a `when` guard. The refined invariant re-runs the [[validation gate]]. If it passes cleanly, adopt. Refinement is the primary self-improvement lever — it converts "the LLM was almost right" into "the LLM was right."
+The alternative to retirement for a partially-validated candidate invariant. When the [[triage queue]] shows a mixed outcome, an operator can classify the violating sessions ("these 10 are all admin users") and Sentry asks the LLM to propose a refined invariant with a `when` guard. The refined invariant re-runs the [[validation gate]]. If it passes cleanly, adopt. Refinement is the primary self-improvement lever — it converts "the LLM was almost right" into "the LLM was right."
 
 ## Decision log
 
@@ -195,7 +195,7 @@ Some records are semantically sticky even after reversal: e.g., a `confirmed_reg
 
 ## Authentication
 
-Vortex has a simple authentication layer, not authorization. Every user with dashboard access has the same "operator" powers. Login exists **solely to attribute [[decision log]] entries** — the `who` field must be a real identity, not anonymous. Recommended implementation: OAuth against the org's existing IdP (GitHub / Google Workspace / Okta), no local user management, no roles table. Cheap to add, and it makes every dismissal / retirement / reversal traceable to a person.
+Sentry has a simple authentication layer, not authorization. Every user with dashboard access has the same "operator" powers. Login exists **solely to attribute [[decision log]] entries** — the `who` field must be a real identity, not anonymous. Recommended implementation: OAuth against the org's existing IdP (GitHub / Google Workspace / Okta), no local user management, no roles table. Cheap to add, and it makes every dismissal / retirement / reversal traceable to a person.
 
 ## Governance surface
 
@@ -208,39 +208,47 @@ The set of dashboard UIs that expose the [[decision log]] and let operators tune
 
 ## Feedback loop
 
-The set of mechanisms by which Vortex improves over time from operator interactions. All are v1:
+The set of mechanisms by which Sentry improves over time from operator interactions. All are v1:
 
 1. **Negative-example prompt injection** — retired invariants + their reasons are injected into future LLM proposals as few-shot negative examples. The LLM stops repeating the same mistakes.
 2. **Refinement over retirement** — see [[refinement]].
 3. **Confirmation-driven tier movement** — invariants track `fires`, `confirmed_regressions`, `dismissed`, `refined` counts. Confirmed regressions promote confidence tier; excessive dismissals demote. Asymmetric thresholds by tier prevent self-reinforcing wrong behavior on high-confidence tiers (`schema` / `observed`).
-4. **Corpus refresh + stale detection** — as new [[session corpus]] traffic arrives, re-validate adopted invariants. Drifts uncorrelated with deploys → likely stale; drifts correlated with a specific deploy → likely a regression Vortex should have caught.
+4. **Corpus refresh + stale detection** — as new [[session corpus]] traffic arrives, re-validate adopted invariants. Drifts uncorrelated with deploys → likely stale; drifts correlated with a specific deploy → likely a regression Sentry should have caught.
 
 **Anti-feedback safeguards** (also v1):
 - Dismissal-with-reason mandatory for `schema` and `observed` tiers — no one-click dismissals for high-confidence alerts.
-- Every retirement leaves an audit record. If an invariant catches a bug in month 12 that was also dismissed in month 3, Vortex flags the historical dismissal as suspect.
+- Every retirement leaves an audit record. If an invariant catches a bug in month 12 that was also dismissed in month 3, Sentry flags the historical dismissal as suspect.
 
 ## User persona
 
-Every [[session]] runs as an explicit persona — a synthetic user/entitlement profile the [[session synthesis]] agent selects or provisions. When a session's [[synthesis source]] includes observed traffic, the source trace's real user permissions/tenant/behavior are the natural default persona to reuse; when synthesizing from the data catalog or a site crawl alone, the agent must pick or construct one, since there's no trace to inherit from. *(Persona provisioning mechanics — e.g. whether Vortex provisions personas itself or a caller does — still open; see [[target environment]].)*
+Every [[session]] runs as an explicit persona — a synthetic user/entitlement profile the [[session synthesis]] agent selects. When a session's [[synthesis source]] includes observed traffic, the source trace's real user permissions/tenant/behavior are the natural default persona to reuse; when synthesizing from the data catalog or a site crawl alone, the agent must pick one from what's available, since there's no trace to inherit from.
+
+**Provisioning is not part of session synthesis or session execution.** In v1, personas are a fixed, operator-supplied pool — a small catalog of pre-built credentials (e.g. "admin-user", "free-tier-user", "enterprise-user") handed to Sentry during onboarding, the same way [[target environment]] access is. A session's script never calls the target's own account-management APIs to create its own persona; it only ever selects from the pool it's given. Dynamic, on-demand persona creation is deferred to v2's [[user controller]].
 
 ## Target system
 
-The system under test. Initially and for the indefinite future: the Rocket (backend) + Launchpad (frontend) pair. Vortex is deployed **fully self-hosted inside the target org**; no SaaS component, no cross-tenant concerns. If the product ever generalizes to other orgs, each org runs its own instance — a control-plane / data-plane split is deferred indefinitely.
+The system under test. Initially and for the indefinite future: the Rocket (backend) + Launchpad (frontend) pair. Sentry is deployed **fully self-hosted inside the target org**; no SaaS component, no cross-tenant concerns. If the product ever generalizes to other orgs, each org runs its own instance — a control-plane / data-plane split is deferred indefinitely.
 
 ## Target environment
 
-The concrete deployment Vortex sends [[session]]s to. **Vortex is environment-agnostic** — it is a client, not an owner, of the environment. Provisioning, data seeding, and lifecycle of the target environment are the *operator's* responsibility, not Vortex's.
+The concrete deployment Sentry sends [[session]]s to. **Sentry is environment-agnostic** — it is a client, not an owner, of the environment. Provisioning, data seeding, and lifecycle of the target environment are the *operator's* responsibility, not Sentry's.
 
-Recommended: a [[mirror environment]]. Not recommended for automated runs: production, or shared staging (data-corruption risk, performance risk to real users). Exception: pointing Vortex at real staging/dev for one-off investigation of a known bug is fine.
+Recommended: a [[mirror environment]]. Not recommended for automated runs: production, or shared staging (data-corruption risk, performance risk to real users). Exception: pointing Sentry at real staging/dev for one-off investigation of a known bug is fine.
 
 ## Mirror environment
 
-An isolated copy of production (or staging) data, provisioned by the operator. Recommended target for automated Vortex runs because Vortex is **destructive** — it mutates state as part of realistic sessions. A mirror gives Vortex freedom to run without corrupting real data or degrading real performance.
+An isolated copy of production (or staging) data, provisioned by the operator. Recommended target for automated Sentry runs because Sentry is **destructive** — it mutates state as part of realistic sessions. A mirror gives Sentry freedom to run without corrupting real data or degrading real performance.
 
-Data-mirroring mechanism is out of scope for Vortex (Postgres dump, ES snapshot, logical replication — operator's choice). Vortex only requires that the mirror's public-interface surface matches the production one closely enough that invariants derived from prod traffic still apply.
+Data-mirroring mechanism is out of scope for Sentry (Postgres dump, ES snapshot, logical replication — operator's choice). Sentry only requires that the mirror's public-interface surface matches the production one closely enough that invariants derived from prod traffic still apply.
 
-**Consequence**: Vortex ships without any "environment management" component. Its interface to the world is "here's a base URL / auth material — go." This holds even for [[session]]s that need a freshly-provisioned, isolated environment to run their writes safely (e.g. dynamically-provisioned synthetic users) — in v1, a human operator provisions that environment ahead of time, the same as for any other target environment.
+**Consequence**: Sentry ships without any "environment management" component. Its interface to the world is "here's a base URL / auth material — go." This holds even for [[session]]s that need a freshly-provisioned, isolated environment to run their writes safely (e.g. dynamically-provisioned synthetic users) — in v1, a human operator provisions that environment ahead of time, the same as for any other target environment.
 
 ## Operator tooling (v2+)
 
 Deferred. A v1 session's environment is provisioned by a human, per [[target environment]]'s standing rule. v2+ would add a layer, sitting alongside [[session synthesis]] rather than inside the runtime, that provisions an environment on the operator's behalf — e.g. spinning up a scoped, disposable stack seeded from a snapshot, matched to whatever a specific session needs — and then hands the runtime a base URL exactly as a human operator would. The runtime's [[target environment]] contract does not change: it still can't tell the difference between a human-provisioned mirror and a self-provisioned one.
+
+## User controller (v2+)
+
+Deferred. A distinct concept from [[operator tooling (v2+)]] — that layer provisions whole environments (infra, a base URL); the user controller manages the lifecycle of individual [[user persona]]s within an environment (create / reset / modify / remove), via the target's own account-management APIs. Different concern, different output shape (persona credentials, not a base URL) — kept as its own concept rather than folded into operator tooling.
+
+In v1, personas are a fixed operator-supplied pool with no lifecycle tooling at all (see [[user persona]]). The user controller is what brings dynamic, on-demand persona creation back in v2: mint-and-discard-per-session is expected to remain the primary hot path, with full CRUD also available for operator-facing maintenance outside that hot path. Exact mechanics (e.g. whether automatic end-of-session discard is the same primitive as a manual operator-initiated remove) are intentionally not designed yet — this gets scoped once v1 ships, not speculatively now.

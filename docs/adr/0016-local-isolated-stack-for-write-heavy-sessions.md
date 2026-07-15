@@ -6,4 +6,4 @@ Per-app scoping keeps footprint proportional to what's being tested; a seeded sn
 
 ## Consequences
 
-When v2's operator-tooling layer is built, this is the mechanism it implements — scoped per session/target, not a single universal stack for every target vortex might one day support.
+When v2's operator-tooling layer is built, this is the mechanism it implements — scoped per session/target, not a single universal stack for every target Sentry might one day support.
