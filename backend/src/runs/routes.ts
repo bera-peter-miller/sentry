@@ -1,0 +1,27 @@
+import type { FastifyInstance } from 'fastify';
+
+import { TargetEnvironmentNotFoundError, triggerRun } from './service.js';
+
+/**
+ * Fastify plugin registering the run-trigger route. Does not create its own
+ * server/listener — a later unit registers this against the shared app
+ * instance.
+ */
+export function runRoutes(app: FastifyInstance): void {
+  app.post<{ Params: { id: string } }>(
+    '/target-environments/:id/runs',
+    async (request, reply) => {
+      try {
+        const { run, finding } = await triggerRun(request.params.id);
+        return reply.status(201).send({ run, finding: finding ?? null });
+      } catch (err) {
+        if (err instanceof TargetEnvironmentNotFoundError) {
+          return reply.status(404).send({ error: 'target environment not found' });
+        }
+
+        request.log.error(err);
+        return reply.status(500).send({ error: 'internal server error' });
+      }
+    },
+  );
+}
