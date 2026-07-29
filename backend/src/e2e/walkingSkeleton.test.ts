@@ -1,0 +1,320 @@
+/**
+ * End-to-end proof for SWO-4456 (the walking skeleton): boots a real local
+ * Postgres + a fixture-target child process, builds the real app via
+ * `buildApp()`, and drives it entirely over HTTP (via Fastify's `.inject()`,
+ * no listening port needed) plus direct DB reads for verification.
+ *
+ * Test names are written to read as a checklist against the Jira acceptance
+ * criteria (see docs/plans/swo-4456-walking-skeleton.md) — every bullet has
+ * a corresponding assertion below.
+ *
+ * The DB is shared with other manual verification, so every assertion here
+ * either targets a delta (captured before/after this test's own actions) or
+ * looks up rows by an id this test itself created — never "most recent row"
+ * or an absolute count.
+ */
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { promisify } from 'node:util';
+
+import { buildApp } from '../app.js';
+import { getPool } from '../db/pool.js';
+import type { Finding, Run, TargetEnvironment } from '../types.js';
+
+const execFileAsync = promisify(execFile);
+
+const FIXTURE_TARGET_PORT = 4099;
+const FIXTURE_TARGET_URL = `http://localhost:${FIXTURE_TARGET_PORT}`;
+
+const CLEAN_AUTH_MATERIAL = 'e2e-verification-secret-clean-do-not-leak';
+const BROKEN_AUTH_MATERIAL = 'e2e-verification-secret-broken-do-not-leak';
+
+let fixtureTargetProcess: ChildProcess | undefined;
+const app = buildApp();
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Ensures the `sentry-postgres` Docker container is up, waits for it to
+ * accept connections, and applies migrations only if the schema isn't
+ * already present — never blindly re-creates the container or re-runs
+ * migrations when things are already fine.
+ */
+async function ensurePostgresReady(): Promise<void> {
+  try {
+    const { stdout } = await execFileAsync('docker', [
+      'inspect',
+      '-f',
+      '{{.State.Running}}',
+      'sentry-postgres',
+    ]);
+    if (stdout.trim() !== 'true') {
+      await execFileAsync('docker', ['start', 'sentry-postgres']);
+    }
+  } catch {
+    // Container doesn't exist yet in this environment — create it exactly
+    // as documented for local dev.
+    await execFileAsync('docker', [
+      'run',
+      '-d',
+      '--name',
+      'sentry-postgres',
+      '-e',
+      'POSTGRES_USER=sentry',
+      '-e',
+      'POSTGRES_PASSWORD=sentry',
+      '-e',
+      'POSTGRES_DB=sentry',
+      '-p',
+      '5433:5432',
+      'postgres:16',
+    ]);
+  }
+
+  const connectDeadline = Date.now() + 30_000;
+  let connected = false;
+  while (Date.now() < connectDeadline) {
+    try {
+      await getPool().query('SELECT 1');
+      connected = true;
+      break;
+    } catch {
+      await sleep(500);
+    }
+  }
+  assert.ok(connected, 'sentry-postgres did not become reachable within 30s');
+
+  const { rows } = await getPool().query<{ to_regclass: string | null }>(
+    "SELECT to_regclass('public.findings') AS to_regclass",
+  );
+  if (rows[0]?.to_regclass === null) {
+    await execFileAsync('npx', ['tsx', 'src/db/migrate.ts']);
+  }
+}
+
+/** Starts the fixture-target server as a child process and waits until it answers HTTP. */
+async function startFixtureTarget(): Promise<void> {
+  // `detached: true` makes this child the leader of its own process group,
+  // so teardown can kill the *group* (tsx itself forks a loader child
+  // process — killing only the immediate `npx`/`tsx` pid leaves that
+  // grandchild running and the port held open).
+  fixtureTargetProcess = spawn('npx', ['tsx', 'fixture-target/server.ts'], {
+    env: { ...process.env, FIXTURE_TARGET_PORT: String(FIXTURE_TARGET_PORT) },
+    stdio: 'ignore',
+    detached: true,
+  });
+
+  const readyDeadline = Date.now() + 30_000;
+  while (Date.now() < readyDeadline) {
+    try {
+      const response = await fetch(`${FIXTURE_TARGET_URL}/?mode=clean`);
+      if (response.ok) {
+        return;
+      }
+    } catch {
+      // not up yet
+    }
+    await sleep(300);
+  }
+  throw new Error('fixture-target server did not become ready within 30s');
+}
+
+before(async () => {
+  await ensurePostgresReady();
+  await startFixtureTarget();
+});
+
+after(async () => {
+  if (fixtureTargetProcess?.pid) {
+    // Kill the whole process group (negative pid) so tsx's own loader
+    // child process is reaped too, not just the immediate npx/tsx pid.
+    try {
+      process.kill(-fixtureTargetProcess.pid, 'SIGKILL');
+    } catch {
+      // already exited
+    }
+  }
+  await app.close();
+  await getPool().end();
+});
+
+// ---------------------------------------------------------------------------
+// Clean-run scenario: AC "operator can register a TargetEnvironment", "fixture
+// Playwright session runs against it", "a clean run produces no finding".
+// ---------------------------------------------------------------------------
+
+let cleanTargetEnvironmentId: string;
+
+test('operator can register a TargetEnvironment (auth material redacted in the response)', async () => {
+  const response = await app.inject({
+    method: 'POST',
+    url: '/target-environments',
+    payload: {
+      baseUrl: `${FIXTURE_TARGET_URL}/?mode=clean`,
+      authMaterial: CLEAN_AUTH_MATERIAL,
+      serviceName: 'e2e-verification-clean',
+    },
+  });
+
+  assert.equal(response.statusCode, 201);
+  const body = response.json<TargetEnvironment>();
+  assert.ok(body.id, 'expected a generated id');
+  assert.equal(body.serviceName, 'e2e-verification-clean');
+  assert.notEqual(body.authMaterial, CLEAN_AUTH_MATERIAL);
+  assert.ok(
+    !JSON.stringify(body).includes(CLEAN_AUTH_MATERIAL),
+    'response body must not contain the real auth material anywhere',
+  );
+
+  cleanTargetEnvironmentId = body.id;
+});
+
+test('a fixture Playwright session runs against the registered TargetEnvironment and a clean run produces no finding', async () => {
+  const beforeRuns = await getPool().query(
+    'SELECT id FROM runs WHERE target_environment_id = $1',
+    [cleanTargetEnvironmentId],
+  );
+  assert.equal(beforeRuns.rowCount, 0, 'no runs should exist yet for this fresh target environment');
+
+  const response = await app.inject({
+    method: 'POST',
+    url: `/target-environments/${cleanTargetEnvironmentId}/runs`,
+  });
+
+  assert.equal(response.statusCode, 201);
+  const body = response.json<{ run: Run; finding: Finding | null }>();
+  assert.equal(body.finding, null, 'a clean run must not produce a finding');
+  assert.equal(body.run.targetEnvironmentId, cleanTargetEnvironmentId);
+  assert.equal(body.run.outcome, 'clean');
+
+  const runRows = await getPool().query<{ id: string; outcome: string }>(
+    'SELECT id, outcome FROM runs WHERE target_environment_id = $1',
+    [cleanTargetEnvironmentId],
+  );
+  assert.equal(runRows.rowCount, 1, 'exactly one run row for this target environment');
+  assert.equal(runRows.rows[0]?.outcome, 'clean');
+  assert.equal(runRows.rows[0]?.id, body.run.id);
+
+  const findingRows = await getPool().query(
+    "SELECT id FROM findings WHERE attribution_refs->>'targetEnvironmentId' = $1",
+    [cleanTargetEnvironmentId],
+  );
+  assert.equal(findingRows.rowCount, 0, 'zero findings reference this clean target environment');
+
+  const decisionLogRows = await getPool().query(
+    "SELECT id FROM decision_log WHERE new_state->>'id' IN (SELECT id FROM findings WHERE attribution_refs->>'targetEnvironmentId' = $1)",
+    [cleanTargetEnvironmentId],
+  );
+  assert.equal(decisionLogRows.rowCount, 0, 'zero decision_log rows reference this clean target environment');
+});
+
+// ---------------------------------------------------------------------------
+// Violation-run scenario: AC "baseline check evaluates every run", "a
+// violation emits a classified Finding", "finding appears on dashboard",
+// "Finding creation is an append-only decision-log entry ... replayable to
+// current state", "who is a stubbed identity".
+// ---------------------------------------------------------------------------
+
+let brokenTargetEnvironmentId: string;
+let brokenFindingId: string;
+let brokenRunId: string;
+
+test('operator can register a second TargetEnvironment pointed at the broken fixture mode', async () => {
+  const response = await app.inject({
+    method: 'POST',
+    url: '/target-environments',
+    payload: {
+      baseUrl: `${FIXTURE_TARGET_URL}/?mode=broken`,
+      authMaterial: BROKEN_AUTH_MATERIAL,
+      serviceName: 'e2e-verification-broken',
+    },
+  });
+
+  assert.equal(response.statusCode, 201);
+  const body = response.json<TargetEnvironment>();
+  assert.notEqual(body.authMaterial, BROKEN_AUTH_MATERIAL);
+  assert.ok(!JSON.stringify(body).includes(BROKEN_AUTH_MATERIAL));
+
+  brokenTargetEnvironmentId = body.id;
+});
+
+test('baseline check evaluates the run with no authoring step and a violation emits a fully classified Finding (shape=baseline, tier=structural, service, attribution refs)', async () => {
+  const response = await app.inject({
+    method: 'POST',
+    url: `/target-environments/${brokenTargetEnvironmentId}/runs`,
+  });
+
+  assert.equal(response.statusCode, 201);
+  const body = response.json<{ run: Run; finding: Finding | null }>();
+  assert.equal(body.run.outcome, 'violation');
+  assert.ok(body.finding, 'a violation run must produce a finding');
+
+  const finding = body.finding as Finding;
+  assert.equal(finding.shape, 'baseline');
+  assert.equal(finding.tier, 'structural');
+  assert.equal(finding.service, 'e2e-verification-broken');
+  assert.equal(finding.attributionRefs.runId, body.run.id);
+  assert.equal(finding.attributionRefs.targetEnvironmentId, brokenTargetEnvironmentId);
+  assert.equal(finding.attributionRefs.synthesisSource, 'hardcoded-fixture-v1');
+  // versionSha is part of the classification's shape, but legitimately
+  // absent here (and dropped entirely by JSON serialization, since it's
+  // `undefined`) because this target environment has no `versionEndpoint`
+  // configured — resolveVersionSha falls back to "no version available".
+  assert.equal(finding.versionSha, undefined);
+
+  brokenFindingId = finding.id;
+  brokenRunId = body.run.id;
+
+  const runRows = await getPool().query<{ id: string; outcome: string }>(
+    'SELECT id, outcome FROM runs WHERE target_environment_id = $1',
+    [brokenTargetEnvironmentId],
+  );
+  assert.equal(runRows.rowCount, 1, 'exactly one run row for this target environment');
+  assert.equal(runRows.rows[0]?.outcome, 'violation');
+});
+
+test('Finding creation is an append-only decision-log entry with who/when/action/reason/prior-state, and who is a stubbed identity', async () => {
+  const { rows } = await getPool().query<{
+    id: string;
+    finding_id: string;
+    who: string;
+    when: Date | string;
+    action: string;
+    reason: string;
+    prior_state: unknown;
+    new_state: { id: string; shape: string; tier: string; service: string };
+  }>('SELECT * FROM decision_log WHERE finding_id = $1', [brokenFindingId]);
+
+  assert.equal(rows.length, 1, 'exactly one decision_log entry for this finding');
+  const entry = rows[0]!;
+
+  assert.equal(entry.finding_id, brokenFindingId);
+  assert.equal(entry.who, 'system', 'who is the stubbed system identity');
+  assert.ok(entry.when, 'when is populated');
+  assert.equal(entry.action, 'finding_created');
+  assert.ok(entry.reason.length > 0, 'reason is populated');
+  assert.equal(entry.prior_state, null, 'a freshly created finding has no prior state');
+
+  // Replayable to current state: new_state carries the same finding's
+  // content, not just a bare reference.
+  assert.equal(entry.new_state.id, brokenFindingId);
+  assert.equal(entry.new_state.shape, 'baseline');
+  assert.equal(entry.new_state.tier, 'structural');
+  assert.equal(entry.new_state.service, 'e2e-verification-broken');
+});
+
+test('the finding appears on the minimal dashboard list', async () => {
+  const response = await app.inject({ method: 'GET', url: '/findings' });
+
+  assert.equal(response.statusCode, 200);
+  assert.match(response.headers['content-type'] as string, /text\/html/);
+  assert.ok(response.body.includes(brokenFindingId), 'dashboard HTML contains the finding id');
+  assert.ok(
+    response.body.includes('e2e-verification-broken'),
+    'dashboard HTML contains the broken service name',
+  );
+  assert.ok(response.body.includes(brokenRunId), 'dashboard HTML contains the attributed run id');
+});
