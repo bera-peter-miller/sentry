@@ -36,9 +36,12 @@ CREATE TABLE findings (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Append-only by convention: no repository code should ever UPDATE or DELETE
+-- Append-only, DB-enforced: no repository code should ever UPDATE or DELETE
 -- rows in this table. It is Sentry's append-only, reversible decision log —
--- every state change is recorded here, never overwritten.
+-- every state change is recorded here, never overwritten. The trigger below
+-- rejects any UPDATE/DELETE outright; the app's own DB role is a superuser
+-- (see backend/src/db/pool.ts), which bypasses GRANT/REVOKE privilege
+-- checks, so a trigger — not a REVOKE — is what actually enforces this.
 CREATE TABLE decision_log (
   id TEXT PRIMARY KEY,
   finding_id TEXT NOT NULL REFERENCES findings (id),
@@ -49,3 +52,14 @@ CREATE TABLE decision_log (
   prior_state JSONB,
   new_state JSONB NOT NULL
 );
+
+CREATE FUNCTION decision_log_forbid_mutation() RETURNS TRIGGER AS $$
+BEGIN
+  RAISE EXCEPTION 'decision_log is append-only: % is not permitted', TG_OP;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER decision_log_append_only
+  BEFORE UPDATE OR DELETE ON decision_log
+  FOR EACH ROW
+  EXECUTE FUNCTION decision_log_forbid_mutation();

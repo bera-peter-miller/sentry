@@ -33,6 +33,10 @@ export async function runFixtureSession(baseUrl: string): Promise<CollectedEvent
     // Give async console/pageerror events (e.g. the fixture target's
     // broken-mode fetch-failure console.error, which fires inside a
     // `.then()`) time to arrive before we read back collected events.
+    // Fixture-only: a fixed sleep is exactly the pattern that makes real
+    // multi-step sessions flaky/slow. The real Session runner should lean
+    // on event/selector waits (waitForResponse, waitForSelector, assertion
+    // auto-waiting) instead of a fixed timeout — don't copy this pattern.
     await page.waitForTimeout(500);
 
     const events = collector.getEvents();

@@ -12,6 +12,8 @@ export function runRoutes(app: FastifyInstance): void {
     '/target-environments/:id/runs',
     async (request, reply) => {
       try {
+        // Synchronous for now; move to job/queue + 202 + GET status — see
+        // https://github.com/bera-peter-miller/sentry/issues/4
         const { run, finding } = await triggerRun(request.params.id);
         return reply.status(201).send({ run, finding: finding ?? null });
       } catch (err) {
