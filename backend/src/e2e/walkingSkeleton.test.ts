@@ -1,40 +1,119 @@
 /**
- * End-to-end proof for SWO-4456 (the walking skeleton): boots a real local
- * Postgres + a fixture-target child process, builds the real app via
+ * End-to-end proof for SWO-4456 (the walking skeleton) and SWO-4457
+ * (attribution-only auth): boots a real local Postgres + a fixture-target
+ * child process + a fixture-idp child process, builds the real app via
  * `buildApp()`, and drives it entirely over HTTP (via Fastify's `.inject()`,
  * no listening port needed) plus direct DB reads for verification.
  *
  * Test names are written to read as a checklist against the Jira acceptance
- * criteria (see docs/plans/swo-4456-walking-skeleton.md) — every bullet has
- * a corresponding assertion below.
+ * criteria (see docs/plans/swo-4456-walking-skeleton.md and
+ * docs/plans/swo-4457-attribution-only-auth.md) — every bullet has a
+ * corresponding assertion below.
  *
  * The DB is shared with other manual verification, so every assertion here
  * either targets a delta (captured before/after this test's own actions) or
  * looks up rows by an id this test itself created — never "most recent row"
  * or an absolute count.
+ *
+ * Auth env vars (SESSION_SECRET, ALLOWED_GOOGLE_DOMAIN, GOOGLE_CLIENT_*, and
+ * the GOOGLE_OAUTH_ and GOOGLE_USERINFO_URL fixture-idp overrides) are set
+ * below, before `buildApp()` is dynamically imported and called — a static
+ * top-level `import { buildApp } from '../app.js'` would evaluate before
+ * this file's own body runs (ESM import hoisting), too early for `buildApp`
+ * to see these env vars.
  */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { promisify } from 'node:util';
+import type { FastifyInstance } from 'fastify';
 
-import { buildApp } from '../app.js';
 import { getPool } from '../db/pool.js';
-import type { Finding, Run, TargetEnvironment } from '../types.js';
+import type { AuthenticatedUser, Finding, Run, TargetEnvironment } from '../types.js';
 
 const execFileAsync = promisify(execFile);
 
 const FIXTURE_TARGET_PORT = 4099;
 const FIXTURE_TARGET_URL = `http://localhost:${FIXTURE_TARGET_PORT}`;
 
+const FIXTURE_IDP_PORT = 4097;
+const FIXTURE_IDP_URL = `http://localhost:${FIXTURE_IDP_PORT}`;
+
 const CLEAN_AUTH_MATERIAL = 'e2e-verification-secret-clean-do-not-leak';
 const BROKEN_AUTH_MATERIAL = 'e2e-verification-secret-broken-do-not-leak';
 
+const IN_DOMAIN_IDENTITY: AuthenticatedUser = { email: 'alice@example-org.com', name: 'Alice (in-domain)' };
+const OUT_OF_DOMAIN_LOGIN_HINT = 'mallory@gmail.com';
+
+process.env.SESSION_SECRET ??= '0'.repeat(64); // 32-byte hex; test-only, not a real secret.
+process.env.ALLOWED_GOOGLE_DOMAIN ??= 'example-org.com';
+process.env.GOOGLE_CLIENT_ID ??= 'e2e-test-client-id';
+process.env.GOOGLE_CLIENT_SECRET ??= 'e2e-test-client-secret';
+process.env.PUBLIC_BASE_URL ??= 'http://localhost:3000';
+process.env.GOOGLE_OAUTH_AUTHORIZE_HOST ??= FIXTURE_IDP_URL;
+process.env.GOOGLE_OAUTH_TOKEN_HOST ??= FIXTURE_IDP_URL;
+process.env.GOOGLE_USERINFO_URL ??= `${FIXTURE_IDP_URL}/oauth2/v2/userinfo`;
+
+const { buildApp } = await import('../app.js');
+
 let fixtureTargetProcess: ChildProcess | undefined;
-const app = buildApp();
+let fixtureIdpProcess: ChildProcess | undefined;
+const app: FastifyInstance = buildApp();
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Extracts just the `name=value` pairs from one or more `Set-Cookie` headers, joined for a `Cookie` request header. */
+function cookieHeaderFromSetCookie(setCookie: string | string[] | undefined): string {
+  const values = setCookie === undefined ? [] : Array.isArray(setCookie) ? setCookie : [setCookie];
+  return values.map((value) => value.split(';')[0]).join('; ');
+}
+
+/**
+ * Drives the full OAuth login dance against fixture-idp and returns the
+ * outcome — the test plays "the browser," since `app.inject()` never
+ * actually listens:
+ *
+ *  1. `app.inject(GET /auth/login/google)` against our own app -> 302,
+ *     capturing the fixture-idp authorize URL and the oauth2 plugin's
+ *     redirect-state `Set-Cookie`.
+ *  2. A real `fetch()` to that authorize URL (fixture-idp is a real
+ *     listening process, unlike `app`) with `redirect: 'manual'` -> 302 back
+ *     to our callback URL; `login_hint` is forwarded onto the IdP's
+ *     authorize URL by our own `/auth/login/google` route (standing in for
+ *     what a real user would pick in Google's account chooser).
+ *  3. `app.inject(GET /auth/callback/google)`, forwarding step 1's session
+ *     state cookie, to complete the flow.
+ */
+async function loginAs(
+  loginHint: string,
+): Promise<{ status: number; cookie?: string }> {
+  const startResponse = await app.inject({
+    method: 'GET',
+    url: `/auth/login/google?login_hint=${encodeURIComponent(loginHint)}`,
+  });
+  assert.equal(startResponse.statusCode, 302, 'login-start should redirect to the IdP');
+  const stateCookie = cookieHeaderFromSetCookie(startResponse.headers['set-cookie']);
+
+  const authorizeUrl = new URL(startResponse.headers.location as string);
+  assert.equal(authorizeUrl.searchParams.get('login_hint'), loginHint, 'login_hint must reach the IdP');
+  const idpResponse = await fetch(authorizeUrl.toString(), { redirect: 'manual' });
+  assert.equal(idpResponse.status, 302, 'fixture-idp authorize should redirect back to our callback');
+  const callbackLocation = new URL(idpResponse.headers.get('location')!);
+
+  const callbackResponse = await app.inject({
+    method: 'GET',
+    url: `/auth/callback/google?${callbackLocation.searchParams.toString()}`,
+    headers: { cookie: stateCookie },
+  });
+
+  if (callbackResponse.statusCode === 403) {
+    return { status: 403 };
+  }
+
+  assert.equal(callbackResponse.statusCode, 302, 'successful login should redirect to /');
+  return { status: 302, cookie: cookieHeaderFromSetCookie(callbackResponse.headers['set-cookie']) };
 }
 
 /**
@@ -122,9 +201,35 @@ async function startFixtureTarget(): Promise<void> {
   throw new Error('fixture-target server did not become ready within 30s');
 }
 
+/** Starts the fixture-idp server as a child process and waits until it answers HTTP. */
+async function startFixtureIdp(): Promise<void> {
+  fixtureIdpProcess = spawn('npx', ['tsx', 'fixture-idp/server.ts'], {
+    env: { ...process.env, FIXTURE_IDP_PORT: String(FIXTURE_IDP_PORT) },
+    stdio: 'ignore',
+    detached: true,
+  });
+
+  const readyDeadline = Date.now() + 30_000;
+  while (Date.now() < readyDeadline) {
+    try {
+      // Any HTTP response (even a 401 for a bogus token) means the server
+      // is up and routing — there's no unauthenticated health endpoint.
+      await fetch(`${FIXTURE_IDP_URL}/oauth2/v2/userinfo`, {
+        headers: { Authorization: 'Bearer readiness-probe' },
+      });
+      return;
+    } catch {
+      // not up yet
+    }
+    await sleep(300);
+  }
+  throw new Error('fixture-idp server did not become ready within 30s');
+}
+
 before(async () => {
   await ensurePostgresReady();
   await startFixtureTarget();
+  await startFixtureIdp();
 });
 
 after(async () => {
@@ -137,8 +242,70 @@ after(async () => {
       // already exited
     }
   }
+  if (fixtureIdpProcess?.pid) {
+    try {
+      process.kill(-fixtureIdpProcess.pid, 'SIGKILL');
+    } catch {
+      // already exited
+    }
+  }
   await app.close();
   await getPool().end();
+});
+
+// ---------------------------------------------------------------------------
+// Authentication scenario (SWO-4457): AC "OAuth login works", "every
+// post-login decision-log entry carries the real identity", "unauthenticated
+// access is denied everywhere, not just the dashboard", domain restriction.
+// ---------------------------------------------------------------------------
+
+let sessionCookie: string;
+
+test('unauthenticated access is denied on both the dashboard and the run-trigger route, with no state mutated', async () => {
+  const dashboardResponse = await app.inject({ method: 'GET', url: '/findings' });
+  assert.equal(dashboardResponse.statusCode, 401);
+  assert.equal(dashboardResponse.json<{ error: string }>().error, 'authentication required');
+
+  // The auth gate runs before route logic, so this 401s regardless of
+  // whether the id resolves to a real target environment.
+  const runResponse = await app.inject({
+    method: 'POST',
+    url: '/target-environments/00000000-0000-0000-0000-000000000000/runs',
+  });
+  assert.equal(runResponse.statusCode, 401);
+});
+
+test('a browser-facing unauthenticated request is redirected to the login flow instead of 401ed', async () => {
+  const response = await app.inject({
+    method: 'GET',
+    url: '/findings',
+    headers: { accept: 'text/html' },
+  });
+  assert.equal(response.statusCode, 302);
+  assert.equal(response.headers.location, '/auth/login/google');
+});
+
+test('login is rejected for an out-of-domain account: 403, no session cookie issued, and a follow-up request with no cookie is still denied', async () => {
+  const result = await loginAs(OUT_OF_DOMAIN_LOGIN_HINT);
+  assert.equal(result.status, 403, 'mallory@gmail.com is outside ALLOWED_GOOGLE_DOMAIN');
+  assert.equal(result.cookie, undefined, 'no session cookie should be issued on a rejected login');
+
+  const response = await app.inject({ method: 'GET', url: '/findings' });
+  assert.equal(response.statusCode, 401, 'no cookie was carried over, so this is still unauthenticated');
+});
+
+test('operator can log in via Google OAuth (via fixture-idp) and reach the login-gated dashboard', async () => {
+  const result = await loginAs(IN_DOMAIN_IDENTITY.email);
+  assert.equal(result.status, 302, 'alice@example-org.com is on ALLOWED_GOOGLE_DOMAIN');
+  assert.ok(result.cookie, 'a session cookie must be issued on a successful login');
+  sessionCookie = result.cookie!;
+
+  const response = await app.inject({
+    method: 'GET',
+    url: '/findings',
+    headers: { cookie: sessionCookie },
+  });
+  assert.equal(response.statusCode, 200, 'the session cookie grants access to the login-gated dashboard');
 });
 
 // ---------------------------------------------------------------------------
@@ -152,6 +319,7 @@ test('operator can register a TargetEnvironment (auth material redacted in the r
   const response = await app.inject({
     method: 'POST',
     url: '/target-environments',
+    headers: { cookie: sessionCookie },
     payload: {
       baseUrl: `${FIXTURE_TARGET_URL}/?mode=clean`,
       authMaterial: CLEAN_AUTH_MATERIAL,
@@ -182,6 +350,7 @@ test('a fixture Playwright session runs against the registered TargetEnvironment
   const response = await app.inject({
     method: 'POST',
     url: `/target-environments/${cleanTargetEnvironmentId}/runs`,
+    headers: { cookie: sessionCookie },
   });
 
   assert.equal(response.statusCode, 201);
@@ -226,6 +395,7 @@ test('operator can register a second TargetEnvironment pointed at the broken fix
   const response = await app.inject({
     method: 'POST',
     url: '/target-environments',
+    headers: { cookie: sessionCookie },
     payload: {
       baseUrl: `${FIXTURE_TARGET_URL}/?mode=broken`,
       authMaterial: BROKEN_AUTH_MATERIAL,
@@ -245,6 +415,7 @@ test('baseline check evaluates the run with no authoring step and a violation em
   const response = await app.inject({
     method: 'POST',
     url: `/target-environments/${brokenTargetEnvironmentId}/runs`,
+    headers: { cookie: sessionCookie },
   });
 
   assert.equal(response.statusCode, 201);
@@ -276,7 +447,7 @@ test('baseline check evaluates the run with no authoring step and a violation em
   assert.equal(runRows.rows[0]?.outcome, 'violation');
 });
 
-test('Finding creation is an append-only decision-log entry with who/when/action/reason/prior-state, and who is a stubbed identity', async () => {
+test('Finding creation is an append-only decision-log entry with who/when/action/reason/prior-state, and who is the real logged-in identity', async () => {
   const { rows } = await getPool().query<{
     id: string;
     finding_id: string;
@@ -292,7 +463,7 @@ test('Finding creation is an append-only decision-log entry with who/when/action
   const entry = rows[0]!;
 
   assert.equal(entry.finding_id, brokenFindingId);
-  assert.equal(entry.who, 'system', 'who is the stubbed system identity');
+  assert.equal(entry.who, IN_DOMAIN_IDENTITY.email, 'who is the real logged-in identity, not the old system stub');
   assert.ok(entry.when, 'when is populated');
   assert.equal(entry.action, 'finding_created');
   assert.ok(entry.reason.length > 0, 'reason is populated');
@@ -307,7 +478,11 @@ test('Finding creation is an append-only decision-log entry with who/when/action
 });
 
 test('the finding appears on the minimal dashboard list', async () => {
-  const response = await app.inject({ method: 'GET', url: '/findings' });
+  const response = await app.inject({
+    method: 'GET',
+    url: '/findings',
+    headers: { cookie: sessionCookie },
+  });
 
   assert.equal(response.statusCode, 200);
   assert.match(response.headers['content-type'] as string, /text\/html/);

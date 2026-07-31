@@ -52,9 +52,57 @@ npm run fixture-target
 
 It listens on port 4001 by default (override with `FIXTURE_TARGET_PORT`).
 
-## 4. Start the backend
+## 4. Set up authentication
 
-In another terminal:
+Every route requires a login (SWO-4457: attribution-only auth — there are no
+roles, login exists solely so `decision_log.who` is a real, traceable
+identity). Set these env vars before starting the backend:
+
+| Env var | Purpose |
+| --- | --- |
+| `SESSION_SECRET` | 32-byte hex key for the session cookie. Generate with `openssl rand -hex 32`. |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Your Google OAuth client's credentials. |
+| `ALLOWED_GOOGLE_DOMAIN` | Only `email_verified` accounts on this Workspace domain (e.g. `your-org.com`) are granted a session. |
+| `PUBLIC_BASE_URL` | Defaults to `http://localhost:${PORT}` (i.e. `http://localhost:3000`). |
+| `GOOGLE_OAUTH_AUTHORIZE_HOST` / `GOOGLE_OAUTH_TOKEN_HOST` / `GOOGLE_USERINFO_URL` | Test-mode overrides pointing at `fixture-idp` instead of real Google — see option B below. Leave unset for real Google. |
+
+### Option A: a real Google OAuth client
+
+1. In Google Cloud Console: create an OAuth consent screen, then a **Web
+   application** OAuth client.
+2. Add `http://localhost:3000/auth/callback/google` as an authorized
+   redirect URI.
+3. Set `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` from that client, and
+   `ALLOWED_GOOGLE_DOMAIN` to your Workspace domain.
+
+### Option B: `fixture-idp` (no real Google account needed)
+
+`fixture-idp` is a standalone test double mimicking Google's OAuth +
+userinfo endpoints, seeded with two fixture identities: an in-domain
+`alice@example-org.com` and an out-of-domain `mallory@gmail.com` (to exercise
+the domain restriction). Start it in its own terminal:
+
+```
+npm run fixture-idp
+```
+
+It listens on port 4098 by default (override with `FIXTURE_IDP_PORT`). Then
+point the backend at it and use any placeholder client id/secret (fixture-idp
+doesn't validate them):
+
+```
+export SESSION_SECRET=$(openssl rand -hex 32)
+export ALLOWED_GOOGLE_DOMAIN=example-org.com
+export GOOGLE_CLIENT_ID=local-dev
+export GOOGLE_CLIENT_SECRET=local-dev
+export GOOGLE_OAUTH_AUTHORIZE_HOST=http://localhost:4098
+export GOOGLE_OAUTH_TOKEN_HOST=http://localhost:4098
+export GOOGLE_USERINFO_URL=http://localhost:4098/oauth2/v2/userinfo
+```
+
+## 5. Start the backend
+
+In another terminal (with the auth env vars above exported):
 
 ```
 npm run dev
@@ -62,16 +110,36 @@ npm run dev
 
 Listens on port 3000 by default (override with `PORT`).
 
-## 5. Walkthrough: exercising both acceptance scenarios
+## 6. Walkthrough: exercising both acceptance scenarios
 
-With the DB migrated, the fixture target running on 4001, and the backend
-running on 3000, the following `curl` commands walk through both the
-"clean" (no regression) and "broken" (regression detected) scenarios.
+With the DB migrated, the fixture target running on 4001, the backend
+running on 3000 (auth env vars set per step 4), the following commands log
+in and then walk through both the "clean" (no regression) and "broken"
+(regression detected) scenarios.
+
+### Log in
+
+Using `fixture-idp` (option B above), a `login_hint` picks the fixture
+identity — no browser needed, just a `curl` cookie jar following the
+redirect chain:
+
+```
+curl -sL -c cookies.txt "http://localhost:3000/auth/login/google?login_hint=alice@example-org.com"
+```
+
+(The final hop lands on `/`, which 404s — there's no dashboard at the root
+path, only `/findings` — that's expected; the cookie jar in `cookies.txt` now
+holds a valid session either way.) Using a real Google client (option A),
+open `http://localhost:3000/auth/login/google` in a browser instead and copy
+the resulting session cookie for use with `curl -H "Cookie: ..."` below, or
+just continue the walkthrough directly in the browser.
+
+Every command below passes `-b cookies.txt` to carry that session.
 
 ### Register a TargetEnvironment pointing at the fixture target in clean mode
 
 ```
-curl -X POST http://localhost:3000/target-environments \
+curl -b cookies.txt -X POST http://localhost:3000/target-environments \
   -H 'Content-Type: application/json' \
   -d '{"baseUrl":"http://localhost:4001/?mode=clean","authMaterial":"none","serviceName":"fixture-clean"}'
 ```
@@ -85,7 +153,7 @@ Response (capture the `id`):
 ### Trigger a run against it
 
 ```
-curl -X POST http://localhost:3000/target-environments/<id>/runs
+curl -b cookies.txt -X POST http://localhost:3000/target-environments/<id>/runs
 ```
 
 Response — no `finding`:
@@ -97,7 +165,7 @@ Response — no `finding`:
 ### Register a second TargetEnvironment pointing at broken mode
 
 ```
-curl -X POST http://localhost:3000/target-environments \
+curl -b cookies.txt -X POST http://localhost:3000/target-environments \
   -H 'Content-Type: application/json' \
   -d '{"baseUrl":"http://localhost:4001/?mode=broken","authMaterial":"none","serviceName":"fixture-broken"}'
 ```
@@ -111,7 +179,7 @@ Response (capture the `id`):
 ### Trigger a run against it
 
 ```
-curl -X POST http://localhost:3000/target-environments/<id>/runs
+curl -b cookies.txt -X POST http://localhost:3000/target-environments/<id>/runs
 ```
 
 Response — a `finding` is present:
@@ -123,16 +191,23 @@ Response — a `finding` is present:
 ### View the dashboard
 
 ```
-curl http://localhost:3000/findings
+curl -b cookies.txt http://localhost:3000/findings
 ```
 
-(or open `http://localhost:3000/findings` in a browser). The broken-mode
-finding (`service: fixture-broken`) appears in the table; the clean-mode run
-above produced no finding and so contributes no row.
+(or open `http://localhost:3000/findings` in a browser, logged in). The
+broken-mode finding (`service: fixture-broken`) appears in the table; the
+clean-mode run above produced no finding and so contributes no row.
 
-## Note on decision-log authorship
+## Authentication and decision-log attribution
 
 Every state change (target-environment registration, run trigger, finding
-creation, etc.) is recorded as an append-only decision-log entry. Until
-SWO-4457 adds real authentication, the `who` field on every decision-log
-entry is a stubbed `"system"` value.
+creation, etc.) is recorded as an append-only decision-log entry. Since
+SWO-4457, `who` on every decision-log entry is the real logged-in user's
+email — the login step above is what makes that identity real instead of a
+stubbed `"system"` value.
+
+Logging out (clears the session cookie and redirects to the login flow):
+
+```
+curl -b cookies.txt http://localhost:3000/auth/logout
+```

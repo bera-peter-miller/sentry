@@ -57,6 +57,16 @@ export interface DecisionLogEntry {
 }
 
 /**
+ * The identity attached to a session once a user completes OAuth login.
+ * Attribution-only: this is the sole shape of "who" Sentry tracks — there is
+ * no roles/authorization tier.
+ */
+export interface AuthenticatedUser {
+  email: string;
+  name: string;
+}
+
+/**
  * The classes of baseline oracle violation the always-on check can detect.
  */
 export type BaselineViolationClass =

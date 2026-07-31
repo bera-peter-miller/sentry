@@ -3,7 +3,7 @@ import { createFinding } from '../findings/repository.js';
 import { getTargetEnvironmentById } from '../targetEnvironments/repository.js';
 import { evaluateBaselineCheck } from '../oracle/baselineCheck.js';
 import { runFixtureSession } from '../runner/fixtureSession.js';
-import type { Finding, Run } from '../types.js';
+import type { AuthenticatedUser, Finding, Run } from '../types.js';
 
 import { createRun } from './repository.js';
 
@@ -68,6 +68,7 @@ async function resolveVersionSha(
  */
 export async function triggerRun(
   targetEnvironmentId: string,
+  actor: AuthenticatedUser,
 ): Promise<{ run: Run; finding?: Finding }> {
   const targetEnvironment = await getTargetEnvironmentById(targetEnvironmentId);
   if (!targetEnvironment) {
@@ -108,10 +109,7 @@ export async function triggerRun(
 
   await createDecisionLogEntry({
     findingId: finding.id,
-    // Stubbed per the walking-skeleton plan — real auth/identity lands in a
-    // later story, so every decision-log entry is attributed to a fixed
-    // system actor for now.
-    who: 'system',
+    who: actor.email,
     when: new Date().toISOString(),
     action: 'finding_created',
     reason,

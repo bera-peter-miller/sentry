@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "tsx src/index.ts",
     "fixture-target": "tsx fixture-target/server.ts",
+    "fixture-idp": "tsx fixture-idp/server.ts",
     "migrate": "tsx src/db/migrate.ts",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test src/**/*.test.ts",
@@ -19,6 +20,9 @@
   "license": "ISC",
   "dependencies": {
     "fastify": "^5.0.0",
+    "@fastify/cookie": "^11.1.2",
+    "@fastify/oauth2": "^8.2.0",
+    "@fastify/secure-session": "^8.3.0",
     "pg": "^8.12.0",
     "playwright": "^1.62.0",
     "@playwright/test": "^1.62.0"
