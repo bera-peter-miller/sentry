@@ -10,7 +10,7 @@ Full v1 spec: `docs/prd/sentry-v1.md` (tracked as [bera-peter-miller/sentry#2](h
 
 ### Issue tracker
 
-Issues live as GitHub issues on the fork `bera-peter-miller/sentry` (not `origin`/`bera-jamal-cole/vortex`). See `docs/agents/issue-tracker.md`.
+Issues live as GitHub issues on **origin**, `bera-jamal-cole/sentry`. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
