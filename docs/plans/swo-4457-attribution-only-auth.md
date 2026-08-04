@@ -295,10 +295,14 @@ Markdown preview (Ctrl+Shift+V / Cmd+Shift+V) to render the diagram inline.
 - **No rate limiting or lockout on the login/callback routes.** Out of scope for
   an attribution-only, single-small-team internal tool, but worth a note if
   Sentry's dashboard is ever exposed beyond a trusted network.
-- **Session lifetime is unspecified by the ticket.** This plan defaults to
-  `@fastify/secure-session`'s cookie with no `maxAge` (dies with browser close,
-  no server-side idle/absolute timeout). Acceptable for an attribution-only tool;
-  revisit if a fixed timeout is ever wanted.
+- **Sessions are stateless cookies, so they can't be revoked** — logout only
+  deletes the client's copy, and offboarding a user doesn't invalidate a cookie
+  they already hold (short of rotating `SESSION_SECRET`, which logs everyone
+  out). Mitigation (added in review): each session carries an `issuedAt`
+  timestamp and the auth gate rejects sessions older than 7 days
+  (`SESSION_MAX_AGE_MS` in `src/auth/gate.ts`), bounding the exposure window of
+  a stolen or lingering cookie. The cookie itself remains a browser-session
+  cookie (no `maxAge`), so it still dies with browser close client-side.
 - **Real Google OAuth client registration and production `PUBLIC_BASE_URL` are
   ops/deployment decisions outside this repo's scope** — this plan makes them
   required env vars (same treatment as `target_environments.auth_material`) but
@@ -319,7 +323,8 @@ Markdown preview (Ctrl+Shift+V / Cmd+Shift+V) to render the diagram inline.
   deployment config (same as `target_environments.auth_material`) — not needed to
   implement or test this story, only to actually deploy it.
 - Session lifetime / idle timeout: no fixed value requested by the ticket;
-  defaulted to a browser-session cookie (see Risks).
+  resolved in review to a 7-day server-enforced cap on a browser-session
+  cookie (see Risks).
 - `who` format (bare email vs. `"Name <email>"` vs. structured): resolved to
   bare email for this story; a one-line change in U7 if a richer shape is wanted
   later.

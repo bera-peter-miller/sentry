@@ -18,11 +18,16 @@ import Fastify from 'fastify';
  *   - POST /oauth2/v4/token        (token exchange)
  *   - GET  /oauth2/v2/userinfo     (identity lookup)
  *
- * `login_hint` picks which seeded fixture identity the flow logs in as, so
- * both the happy path (in-domain) and the domain-restriction rejection
- * (out-of-domain) can be exercised end-to-end.
+ * `login_hint` picks which fixture identity the flow logs in as. The two
+ * seeded identities cover the canonical cases — happy path (in-domain) and
+ * domain-restriction rejection (out-of-domain) — and any other
+ * email-shaped hint is synthesized on the fly, so QA can impersonate an
+ * arbitrary identity (e.g. to reproduce a decision-log entry attributed to
+ * a specific teammate) without editing this file.
  *
- * Fixed default port, overridable via FIXTURE_IDP_PORT.
+ * Fixed default port, overridable via FIXTURE_IDP_PORT. Binds loopback
+ * only (FIXTURE_IDP_HOST to override): this double hands out any identity
+ * asked of it, so it shouldn't listen on the LAN.
  */
 
 const DEFAULT_PORT = 4098;
@@ -47,14 +52,26 @@ const FIXTURE_IDENTITIES: Record<string, FixtureIdentity> = {
   },
 };
 
+/** Seeded identities keep their curated names; any other email-shaped hint becomes a verified identity on the fly. */
+function resolveIdentity(loginHint: string): FixtureIdentity | undefined {
+  const seeded = FIXTURE_IDENTITIES[loginHint];
+  if (seeded) {
+    return seeded;
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(loginHint)) {
+    return undefined;
+  }
+  return { email: loginHint, email_verified: true, name: loginHint };
+}
+
 // Single-use authorization codes, minted at /authorize and consumed exactly
 // once at /token. Not persisted anywhere — this process's lifetime is the
 // whole of its usefulness.
-const pendingCodes = new Map<string, string>();
+const pendingCodes = new Map<string, FixtureIdentity>();
 // Access tokens minted at /token, looked up at /userinfo. No expiry tracked
 // (expires_in is reported but not enforced) — this is a test double, not a
 // security boundary.
-const issuedTokens = new Map<string, string>();
+const issuedTokens = new Map<string, FixtureIdentity>();
 
 function mintOpaqueToken(): string {
   return randomBytes(24).toString('hex');
@@ -85,13 +102,14 @@ app.get('/o/oauth2/v2/auth', async (request, reply) => {
     reply.code(400).send({ error: 'missing redirect_uri' });
     return;
   }
-  if (!login_hint || !(login_hint in FIXTURE_IDENTITIES)) {
-    reply.code(400).send({ error: 'unknown login_hint fixture identity' });
+  const identity = login_hint ? resolveIdentity(login_hint) : undefined;
+  if (!identity) {
+    reply.code(400).send({ error: 'login_hint must be a seeded fixture identity or an email address' });
     return;
   }
 
   const code = mintOpaqueToken();
-  pendingCodes.set(code, login_hint);
+  pendingCodes.set(code, identity);
 
   const location = new URL(redirect_uri);
   location.searchParams.set('code', code);
@@ -110,13 +128,13 @@ app.post('/oauth2/v4/token', async (request, reply) => {
     return;
   }
 
-  const email = pendingCodes.get(code)!;
+  const identity = pendingCodes.get(code)!;
   // Single-use: consumed on first exchange, matching a real authorization
   // code grant.
   pendingCodes.delete(code);
 
   const accessToken = mintOpaqueToken();
-  issuedTokens.set(accessToken, email);
+  issuedTokens.set(accessToken, identity);
 
   reply.send({
     access_token: accessToken,
@@ -134,11 +152,10 @@ app.get('/oauth2/v2/userinfo', async (request, reply) => {
     return;
   }
 
-  const email = issuedTokens.get(token)!;
-  reply.send(FIXTURE_IDENTITIES[email]);
+  reply.send(issuedTokens.get(token)!);
 });
 
-app.listen({ port: PORT, host: '0.0.0.0' }, (err) => {
+app.listen({ port: PORT, host: process.env.FIXTURE_IDP_HOST ?? '127.0.0.1' }, (err) => {
   if (err) {
     app.log.error(err);
     process.exit(1);

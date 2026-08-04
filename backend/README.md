@@ -64,7 +64,11 @@ identity). Set these env vars before starting the backend:
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Your Google OAuth client's credentials. |
 | `ALLOWED_GOOGLE_DOMAIN` | Only `email_verified` accounts on this Workspace domain (e.g. `your-org.com`) are granted a session. |
 | `PUBLIC_BASE_URL` | Defaults to `http://localhost:${PORT}` (i.e. `http://localhost:3000`). |
-| `GOOGLE_OAUTH_AUTHORIZE_HOST` / `GOOGLE_OAUTH_TOKEN_HOST` / `GOOGLE_USERINFO_URL` | Test-mode overrides pointing at `fixture-idp` instead of real Google — see option B below. Leave unset for real Google. |
+| `GOOGLE_OAUTH_AUTHORIZE_HOST` / `GOOGLE_OAUTH_TOKEN_HOST` / `GOOGLE_USERINFO_URL` | Test-mode overrides pointing at `fixture-idp` instead of real Google — see option B below. Leave unset for real Google. The backend refuses to start with any of these set when `NODE_ENV=production`, and logs a loud warning otherwise. |
+
+Sessions are valid for 7 days from login, then re-login is required (the
+session is a stateless cookie with no server-side store, so this cap is the
+only server-enforced expiry — see `src/auth/gate.ts`).
 
 ### Option A: a real Google OAuth client
 
@@ -80,13 +84,18 @@ identity). Set these env vars before starting the backend:
 `fixture-idp` is a standalone test double mimicking Google's OAuth +
 userinfo endpoints, seeded with two fixture identities: an in-domain
 `alice@example-org.com` and an out-of-domain `mallory@gmail.com` (to exercise
-the domain restriction). Start it in its own terminal:
+the domain restriction). Any other email-shaped `login_hint` is synthesized
+on the fly, so you can impersonate an arbitrary identity for testing (e.g.
+`login_hint=carol@example-org.com` to see decision-log entries attributed to
+her). Start it in its own terminal:
 
 ```
 npm run fixture-idp
 ```
 
-It listens on port 4098 by default (override with `FIXTURE_IDP_PORT`). Then
+It listens on `127.0.0.1:4098` by default (override with `FIXTURE_IDP_PORT`
+/ `FIXTURE_IDP_HOST` — loopback-only on purpose: it hands out any identity
+asked of it). Then
 point the backend at it and use any placeholder client id/secret (fixture-idp
 doesn't validate them):
 

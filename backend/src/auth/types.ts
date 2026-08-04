@@ -14,5 +14,7 @@ declare module 'fastify' {
 declare module '@fastify/secure-session' {
   interface SessionData {
     user?: AuthenticatedUser;
+    /** Epoch ms of login, set at OAuth callback time; the auth gate rejects sessions older than SESSION_MAX_AGE_MS. */
+    issuedAt?: number;
   }
 }
